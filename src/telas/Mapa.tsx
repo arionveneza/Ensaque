@@ -28,9 +28,13 @@ import {
   MOTIVOS_DESCARTE, MOTIVO_TIRAR_DESCARTE, candidatosDescarte, ehDescarte, resumoDescarte,
 } from '@/dominio/descarte'
 import {
-  MOTIVO_ESTORNO_PADRAO, bagsDeVolta, ehEstorno, enderecoSugerido, filtrarAjustes, intervaloDoDiaLocal,
+  MOTIVO_ESTORNO_PADRAO, bagsDeVolta, ehEstorno, enderecoSugerido, filtrarAjustes,
   podeEstornar, rotuloSugestao, type SugestaoEndereco, type TipoAjuste,
 } from '@/dominio/estornoAjuste'
+import {
+  casaBusca, chaveLoteMapa, diaLocal, intervaloPeriodo, pesoDoAjuste, resumoBaixas, rotuloDias,
+  totaisPorLote, type PesoLoteMapa,
+} from '@/dominio/baixasMapa'
 import { listarNomesUsuarios } from '@/dados/api-gestao'
 import { VEICULOS_CARGA, veiculoDe } from '@/dominio/croqui'
 import { SeletorFotos } from '@/componentes/SeletorFotos'
@@ -250,6 +254,7 @@ const ouVazio = (v: number) => (v > 0 ? v : null)
 /** Chips do histórico de ajustes (estorno de baixas, 20/10/2026). */
 const ROTULO_TIPO_AJUSTE: Record<TipoAjuste, string> = {
   todos: 'Todos',
+  baixas: 'Baixas',
   exclusoes: 'Exclusões',
   ajustes: 'Ajustes',
   estornos: 'Estornos',
@@ -260,6 +265,39 @@ const chipCls = (ativo: boolean) =>
       ? 'border-stone-800 bg-stone-800 text-white dark:border-stone-200 dark:bg-stone-200 dark:text-stone-900'
       : 'border-stone-300 hover:bg-stone-50 dark:border-stone-700 dark:hover:bg-stone-800'
   }`
+/** Quantas linhas o histórico desenha de cada vez (o resto vem no "mostrar mais"). */
+const PASSO_HISTORICO = 300
+const diaLocalHoje = () => diaLocal(new Date().toISOString())
+const dataBr = (iso: string) => new Date(iso).toLocaleDateString('pt-BR')
+const horaBr = (iso: string) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+const COLUNAS_HISTORICO: ColunaExport[] = [
+  { titulo: 'Data', largura: 11 },
+  { titulo: 'Hora', largura: 7 },
+  { titulo: 'Quem', largura: 20 },
+  { titulo: 'Lote', largura: 20 },
+  { titulo: 'Cultivar', largura: 16 },
+  { titulo: 'Tratamento', largura: 22 },
+  { titulo: 'Embalagem', largura: 10 },
+  { titulo: 'Bags', tipo: 'numero', casas: 2, largura: 9 },
+  { titulo: 'Peso do bag (kg)', tipo: 'numero', casas: 2, largura: 10 },
+  { titulo: 'Peso (kg)', tipo: 'numero', casas: 2, largura: 12 },
+  { titulo: 'Saldo depois (bags)', tipo: 'numero', casas: 2, largura: 10 },
+  { titulo: 'Endereço', largura: 14 },
+  { titulo: 'Motivo', largura: 40 },
+  { titulo: 'Estorno', largura: 22 },
+]
+const COLUNAS_TOTAL_LOTE: ColunaExport[] = [
+  { titulo: 'Lote', largura: 20 },
+  { titulo: 'Cultivar', largura: 16 },
+  { titulo: 'Tratamento', largura: 22 },
+  { titulo: 'Embalagem', largura: 10 },
+  { titulo: 'Baixas', tipo: 'numero', largura: 8 },
+  { titulo: 'Bags baixados', tipo: 'numero', casas: 2, largura: 10 },
+  { titulo: 'Peso baixado (kg)', tipo: 'numero', casas: 2, largura: 13 },
+  { titulo: 'Primeira baixa', largura: 16 },
+  { titulo: 'Última baixa', largura: 16 },
+  { titulo: 'Dias', largura: 30 },
+]
 /** Bags inteiros sem casa; meio bag com as casas que tiver. */
 const fmtBags = (v: number) => n(v, Number.isInteger(v) ? 0 : 2)
 
@@ -359,14 +397,31 @@ export default function Mapa() {
   // de realizar o estorno destas baixas"): o histórico ganha filtro por dia e
   // tipo, quem fez, seleção múltipla e o modal. O dia fica num ref porque
   // `recarregar` roda de dentro do realtime com o closure velho.
-  const [diaAjustes, setDiaAjustes] = useState('')
-  const diaAjustesRef = useRef('')
+  // Histórico INTEIRO (07/12/2026, pedido do Arion: "estão mostrando apenas
+  // as últimas 50, eu preciso ver todas as baixas" e "contenha o peso total
+  // baixado de cada lote e quantidade de bags, com a data"): período De/Até
+  // (vazio = tudo), busca, peso por lançamento e a visão "total por lote".
+  // O período fica num ref porque o realtime chama com o closure velho.
+  const [deAjustes, setDeAjustes] = useState('')
+  const [ateAjustes, setAteAjustes] = useState('')
+  const periodoAjustesRef = useRef<{ de?: string; ate?: string }>({})
+  const [buscaAjustes, setBuscaAjustes] = useState('')
   const [tipoAjustes, setTipoAjustes] = useState<TipoAjuste>('todos')
+  const [visaoAjustes, setVisaoAjustes] = useState<'linhas' | 'lote'>('linhas')
+  const [limiteAjustes, setLimiteAjustes] = useState(PASSO_HISTORICO)
+  const [pesosMapa, setPesosMapa] = useState<Map<string, PesoLoteMapa>>(() => new Map())
   const [nomes, setNomes] = useState<Record<string, string>>({})
   const [selAjustes, setSelAjustes] = useState<Set<string>>(() => new Set())
   const [estornando, setEstornando] = useState<m.AjusteMapa[] | null>(null)
-  const ajustesVisiveis = useMemo(() => filtrarAjustes(ajustes, tipoAjustes), [ajustes, tipoAjustes])
+  const ajustesBusca = useMemo(
+    () => ajustes.filter((a) => casaBusca(a, pesosMapa.get(chaveLoteMapa(a)), buscaAjustes)),
+    [ajustes, pesosMapa, buscaAjustes],
+  )
+  const ajustesVisiveis = useMemo(() => filtrarAjustes(ajustesBusca, tipoAjustes), [ajustesBusca, tipoAjustes])
   const estornaveis = useMemo(() => ajustesVisiveis.filter(podeEstornar), [ajustesVisiveis])
+  const resumoAjustes = useMemo(() => resumoBaixas(ajustesVisiveis, pesosMapa), [ajustesVisiveis, pesosMapa])
+  const totaisLote = useMemo(() => totaisPorLote(ajustesVisiveis, pesosMapa), [ajustesVisiveis, pesosMapa])
+  const periodoAtivo = !!(deAjustes || ateAjustes)
   // último inventário APLICADO — referência do cartão de pendências
   const [divInv, setDivInv] = useState<{
     titulo: string
@@ -488,42 +543,56 @@ export default function Mapa() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [desdeCarregadas, cargas])
 
-  const recarregar = () =>
+  // o histórico inteiro (milhares de linhas) e o peso de todas as combinações
+  // NÃO recarregam a cada evento do mapa: têm realtime próprio em
+  // mapa_ajustes, e as ações da tela (ajustar, excluir, estornar) recarregam
+  // junto pelo recarregar() de sempre
+  const recarregarAjustes = () =>
+    Promise.all([m.listarAjustesMapa(periodoAjustesRef.current), m.listarPesosMapa()])
+      .then(([aj, ps]) => {
+        setAjustes(aj)
+        setPesosMapa(new Map(ps.map((p) => [chaveLoteMapa(p), p])))
+      })
+      .catch((x) => setErro(x instanceof Error ? x.message : String(x)))
+
+  const recarregar = (comAjustes = true) =>
     Promise.all([
       m.listarLotesMapa(),
       m.listarCargasMontadas(),
       m.listarLotesComprometidos(),
       m.listarConsumoOrdens(),
-      m.listarAjustesMapa(intervaloDoDiaLocal(diaAjustesRef.current) ?? {}),
+      comAjustes ? recarregarAjustes() : null,
     ])
-      .then(([l, c, cp, co, aj]) => {
+      .then(([l, c, cp, co]) => {
         setLotes(l)
         setCargas(c)
         setComprometidos(cp)
         setConsumoOrdens(co)
-        setAjustes(aj)
       })
       .catch((x) => setErro(x instanceof Error ? x.message : String(x)))
 
   useEffect(() => {
-    recarregar().finally(() => setCarregando(false))
+    // o histórico entra pelo efeito do período, logo abaixo
+    recarregar(false).finally(() => setCarregando(false))
     // quem fez cada ajuste (coluna Quem do histórico) — falha vira "—"
     listarNomesUsuarios().then(setNomes).catch(() => {})
   }, [])
-  // trocar o dia do histórico recarrega só os ajustes e zera a seleção
+  // trocar o período do histórico recarrega só os ajustes e zera a seleção
   useEffect(() => {
-    diaAjustesRef.current = diaAjustes
+    periodoAjustesRef.current = intervaloPeriodo(deAjustes, ateAjustes)
     setSelAjustes(new Set())
-    m.listarAjustesMapa(intervaloDoDiaLocal(diaAjustes) ?? {})
-      .then(setAjustes)
-      .catch((x) => setErro(x instanceof Error ? x.message : String(x)))
-  }, [diaAjustes])
+    void recarregarAjustes()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deAjustes, ateAjustes])
+  // filtro novo volta a desenhar do começo
+  useEffect(() => setLimiteAjustes(PASSO_HISTORICO), [deAjustes, ateAjustes, buscaAjustes, tipoAjustes, visaoAjustes])
+  useRealtime(['mapa_ajustes'], () => void recarregarAjustes(), { agruparMs: 1500 })
   // as tabelas filhas também: o cabeçalho da carga quase não carrega dado
   // exibido — sem os eventos de produtos/itens, outro tablet recarregava no
   // meio da gravação e ficava com a carga vazia até um F5 (revisão 28/08/2026)
   useRealtime(
     ['lotes_mapa', 'lote_enderecos', 'cargas_montadas', 'carga_montada_produtos', 'carga_montada_itens'],
-    () => void recarregar(),
+    () => void recarregar(false),
   )
 
   // inventários de armazém em curso (não aplicados) e a contagem de cada um —
@@ -651,6 +720,57 @@ export default function Mapa() {
           r.estimado ? 'endereço sem contagem (rateado)' : '',
         ].filter(Boolean).join(' · '),
       ]),
+    ).catch((e) => setErro((e as Error).message))
+  }
+
+  // histórico de baixas (07/12/2026): a planilha da visão que está na tela
+  const exportarHistorico = () => {
+    const periodo = `${deAjustes || 'inicio'}-a-${ateAjustes || diaLocalHoje()}`
+    const sufixo = buscaAjustes.trim() || tipoAjustes !== 'todos' ? '-filtrado' : ''
+    if (visaoAjustes === 'lote') {
+      return exportarXlsx(
+        `baixas-mapa-por-lote-${periodo}${sufixo}`,
+        COLUNAS_TOTAL_LOTE,
+        totaisLote.map((t) => [
+          t.lote,
+          t.cultivar || null,
+          t.tratamento,
+          t.embalagem || null,
+          t.baixas,
+          t.bags,
+          t.kg,
+          `${dataBr(t.primeira)} ${horaBr(t.primeira)}`,
+          `${dataBr(t.ultima)} ${horaBr(t.ultima)}`,
+          rotuloDias(t.dias),
+        ]),
+      ).catch((e) => setErro((e as Error).message))
+    }
+    return exportarXlsx(
+      `baixas-mapa-${periodo}${sufixo}`,
+      COLUNAS_HISTORICO,
+      ajustesVisiveis.map((a) => {
+        const p = pesosMapa.get(chaveLoteMapa(a))
+        return [
+          dataBr(a.criado_em),
+          horaBr(a.criado_em),
+          nomes[a.criado_por ?? ''] ?? null,
+          a.lote,
+          p?.cultivar || null,
+          a.tratamento,
+          p?.embalagem || null,
+          a.delta,
+          p && p.peso_bag_kg > 0 ? p.peso_bag_kg : null,
+          pesoDoAjuste(a.delta, p),
+          a.saldo_depois,
+          enderecoLote(a),
+          a.motivo,
+          ehEstorno(a)
+            ? 'estorno'
+            : a.estornado_em
+              ? `estornado ${dataBr(a.estornado_em)} ${horaBr(a.estornado_em)}`
+              : '',
+        ]
+      }),
     ).catch((e) => setErro((e as Error).message))
   }
 
@@ -2049,32 +2169,84 @@ export default function Mapa() {
         )}
       </CartaoRecolhivel>
 
-      {/* -------- rastro dos ajustes manuais de saldo (08/09/2026) + estorno (20/10/2026) -------- */}
-      {(ajustes.length > 0 || diaAjustes) && (
+      {/* -------- rastro dos ajustes manuais de saldo (08/09/2026) + estorno (20/10/2026) +
+                   histórico inteiro com peso e total por lote (07/12/2026) -------- */}
+      {(ajustes.length > 0 || periodoAtivo) && (
         <CartaoRecolhivel
-          titulo="Ajustes de estoque"
+          titulo="Baixas e ajustes de estoque"
           ocorrencias={ajustesVisiveis.length}
-          resumo="Rastro dos ajustes manuais de saldo — quem fez, quanto, quando e por quê. Baixa errada se desfaz aqui: filtre o dia, marque e estorne."
+          resumo="Todo o rastro dos ajustes manuais de saldo — quem fez, quantos bags, quanto pesou, quando e por quê. Escolha o período, veja o total por lote e exporte. Baixa errada se desfaz aqui: marque e estorne."
           destaque={false}
         >
-          <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+          <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
             <label className="flex items-center gap-1.5">
-              <span className="text-xs text-stone-500">Dia</span>
+              <span className="text-xs text-stone-500">De</span>
               <input
                 type="date"
-                value={diaAjustes}
-                onChange={(e) => setDiaAjustes(e.target.value)}
+                value={deAjustes}
+                onChange={(e) => setDeAjustes(e.target.value)}
                 className={INPUT}
-                title="Vazio = os 50 últimos ajustes; com dia, todos os ajustes daquele dia"
+                title="Vazio = desde o primeiro ajuste"
               />
             </label>
-            {diaAjustes && <Botao onClick={() => setDiaAjustes('')}>últimos 50</Botao>}
+            <label className="flex items-center gap-1.5">
+              <span className="text-xs text-stone-500">Até</span>
+              <input
+                type="date"
+                value={ateAjustes}
+                onChange={(e) => setAteAjustes(e.target.value)}
+                className={INPUT}
+                title="Vazio = até agora"
+              />
+            </label>
+            <Botao
+              onClick={() => {
+                const hoje = diaLocalHoje()
+                setDeAjustes(hoje)
+                setAteAjustes(hoje)
+              }}
+            >
+              Hoje
+            </Botao>
+            {periodoAtivo && (
+              <Botao
+                onClick={() => {
+                  setDeAjustes('')
+                  setAteAjustes('')
+                }}
+              >
+                Todo o histórico
+              </Botao>
+            )}
+            <input
+              type="search"
+              value={buscaAjustes}
+              onChange={(e) => setBuscaAjustes(e.target.value)}
+              placeholder="Buscar lote, cultivar, tratamento ou motivo"
+              className={`${INPUT} w-72`}
+            />
+          </div>
+          <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
             {(Object.keys(ROTULO_TIPO_AJUSTE) as TipoAjuste[]).map((t) => (
               <button key={t} type="button" onClick={() => setTipoAjustes(t)} className={chipCls(tipoAjustes === t)}>
-                {ROTULO_TIPO_AJUSTE[t]} ({inteiro(filtrarAjustes(ajustes, t).length)})
+                {ROTULO_TIPO_AJUSTE[t]} ({inteiro(filtrarAjustes(ajustesBusca, t).length)})
               </button>
             ))}
-            {podeAjustar && estornaveis.length > 0 && (
+            <span className="mx-1 h-5 w-px bg-stone-200 dark:bg-stone-700" />
+            <button type="button" onClick={() => setVisaoAjustes('linhas')} className={chipCls(visaoAjustes === 'linhas')}>
+              Cada lançamento
+            </button>
+            <button type="button" onClick={() => setVisaoAjustes('lote')} className={chipCls(visaoAjustes === 'lote')}>
+              Total por lote ({inteiro(totaisLote.length)})
+            </button>
+            <Botao
+              onClick={exportarHistorico}
+              disabled={visaoAjustes === 'lote' ? totaisLote.length === 0 : ajustesVisiveis.length === 0}
+              titulo="Planilha da visão que está na tela, com o período e a busca"
+            >
+              Exportar .xlsx
+            </Botao>
+            {podeAjustar && visaoAjustes === 'linhas' && estornaveis.length > 0 && (
               <>
                 <Botao
                   onClick={() =>
@@ -2098,17 +2270,65 @@ export default function Mapa() {
               </>
             )}
           </div>
-          {ajustesVisiveis.length === 0 ? (
-            <Vazio>{diaAjustes ? 'Nenhum ajuste nesse dia.' : 'Nenhum ajuste nesse filtro.'}</Vazio>
+          <p className="mb-2 text-sm">
+            <b>{inteiro(resumoAjustes.baixas)}</b> baixa(s) · <b>{fmtBags(resumoAjustes.bags)}</b> bags ·{' '}
+            <b>{inteiro(resumoAjustes.kg)} kg</b> ({n(resumoAjustes.kg / 1000, 1)} t) baixados
+            {periodoAtivo ? ' no período' : ' em todo o histórico'}
+            {buscaAjustes.trim() ? ' com a busca' : ''}
+            <span className="text-stone-500">
+              {resumoAjustes.estornadas > 0 && ` · ${inteiro(resumoAjustes.estornadas)} estornada(s) fora da conta`}
+              {resumoAjustes.semPeso > 0 && ` · ${inteiro(resumoAjustes.semPeso)} sem peso do bag no mapa (fora do kg)`}
+              {' · peso = bags × peso do bag do lote no mapa'}
+            </span>
+          </p>
+          {visaoAjustes === 'lote' ? (
+            totaisLote.length === 0 ? (
+              <Vazio>Nenhuma baixa nesse filtro.</Vazio>
+            ) : (
+              <Tabela
+                cabecalho={['Lote', 'Cultivar', 'Tratamento', 'Emb.', '#Baixas', '#Bags baixados', '#Peso baixado (kg)', 'Data(s)', 'Última baixa']}
+                rodape={
+                  <tr className="border-t-2 border-stone-300 font-semibold dark:border-stone-700">
+                    <td className="px-2 py-1.5" colSpan={4}>Total · {inteiro(totaisLote.length)} lote(s)</td>
+                    <td className="num-tabular px-2 py-1.5 text-right">{inteiro(resumoAjustes.baixas)}</td>
+                    <td className="num-tabular px-2 py-1.5 text-right">{fmtBags(resumoAjustes.bags)}</td>
+                    <td className="num-tabular px-2 py-1.5 text-right">{inteiro(resumoAjustes.kg)}</td>
+                    <td className="px-2 py-1.5" colSpan={2} />
+                  </tr>
+                }
+              >
+                {totaisLote.slice(0, limiteAjustes).map((t) => (
+                  <tr key={chaveLoteMapa(t)} className="border-t border-stone-100 dark:border-stone-800/60">
+                    <td className="px-2 py-1.5 font-medium">{t.lote}</td>
+                    <td className="px-2 py-1.5">{t.cultivar || '—'}</td>
+                    <td className="px-2 py-1.5">{rotuloTratamento(t.tratamento)}</td>
+                    <td className="px-2 py-1.5 text-xs">{t.embalagem || '—'}</td>
+                    <td className="num-tabular px-2 py-1.5 text-right">{inteiro(t.baixas)}</td>
+                    <td className="num-tabular px-2 py-1.5 text-right font-medium text-red-600 dark:text-red-400">
+                      {fmtBags(t.bags)}
+                    </td>
+                    <td className="num-tabular px-2 py-1.5 text-right font-medium">
+                      {t.kg == null ? <span className="text-stone-400" title="Lote sem peso do bag no mapa">—</span> : inteiro(t.kg)}
+                    </td>
+                    <td className="px-2 py-1.5 text-xs">{rotuloDias(t.dias)}</td>
+                    <td className="px-2 py-1.5 text-xs text-stone-500">{dataHoraCurta(t.ultima)}</td>
+                  </tr>
+                ))}
+              </Tabela>
+            )
+          ) : ajustesVisiveis.length === 0 ? (
+            <Vazio>{periodoAtivo ? 'Nenhum ajuste nesse período.' : 'Nenhum ajuste nesse filtro.'}</Vazio>
           ) : (
             <Tabela
               cabecalho={[
                 ...(podeAjustar ? [''] : []),
-                'Quando', 'Quem', 'Lote', 'Tratamento', '#Ajuste', '#Saldo depois', 'Endereço', 'Motivo', 'Estorno',
+                'Quando', 'Quem', 'Lote', 'Cultivar', 'Tratamento', '#Bags', '#Peso (kg)', '#Saldo depois', 'Endereço', 'Motivo', 'Estorno',
               ]}
             >
-              {ajustesVisiveis.map((a) => {
+              {ajustesVisiveis.slice(0, limiteAjustes).map((a) => {
                 const ok = podeEstornar(a)
+                const p = pesosMapa.get(chaveLoteMapa(a))
+                const kg = pesoDoAjuste(a.delta, p)
                 return (
                   <tr
                     key={a.id}
@@ -2133,9 +2353,10 @@ export default function Mapa() {
                         )}
                       </td>
                     )}
-                    <td className="px-2 py-1.5 text-xs text-stone-500">{dataHoraCurta(a.criado_em)}</td>
+                    <td className="whitespace-nowrap px-2 py-1.5 text-xs text-stone-500">{dataHoraCurta(a.criado_em)}</td>
                     <td className="px-2 py-1.5 text-xs">{nomes[a.criado_por ?? ''] ?? '—'}</td>
                     <td className="px-2 py-1.5 font-medium">{a.lote}</td>
+                    <td className="px-2 py-1.5 text-xs">{p?.cultivar || '—'}</td>
                     <td className="px-2 py-1.5">{rotuloTratamento(a.tratamento)}</td>
                     <td
                       className={`num-tabular px-2 py-1.5 text-right font-medium ${
@@ -2143,6 +2364,13 @@ export default function Mapa() {
                       }`}
                     >
                       {a.delta > 0 ? '+' : ''}{fmtBags(a.delta)}
+                    </td>
+                    <td className="num-tabular px-2 py-1.5 text-right">
+                      {kg == null ? (
+                        <span className="text-stone-400" title="Lote sem peso do bag no mapa">—</span>
+                      ) : (
+                        <>{kg > 0 ? '+' : ''}{inteiro(kg)}</>
+                      )}
                     </td>
                     <td className="num-tabular px-2 py-1.5 text-right">{fmtBags(a.saldo_depois)}</td>
                     <td className="px-2 py-1.5 text-xs">{enderecoLote(a)}</td>
@@ -2163,6 +2391,19 @@ export default function Mapa() {
               })}
             </Tabela>
           )}
+          {(() => {
+            const total = visaoAjustes === 'lote' ? totaisLote.length : ajustesVisiveis.length
+            if (total <= limiteAjustes) return null
+            return (
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-stone-500">
+                Mostrando {inteiro(limiteAjustes)} de {inteiro(total)} {visaoAjustes === 'lote' ? 'lotes' : 'lançamentos'} (os totais acima já contam todos).
+                <Botao onClick={() => setLimiteAjustes((v) => v + PASSO_HISTORICO)}>
+                  Mostrar mais {inteiro(Math.min(PASSO_HISTORICO, total - limiteAjustes))}
+                </Botao>
+                <Botao onClick={() => setLimiteAjustes(total)}>Mostrar todos</Botao>
+              </div>
+            )
+          })()}
         </CartaoRecolhivel>
       )}
 

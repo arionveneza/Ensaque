@@ -35,6 +35,7 @@ describe('estorno de baixas do mapa (20/10/2026)', () => {
   it('filtra por tipo sem perder ninguém', () => {
     const todos = [exclusao, baixaComEnd, esvaziado, jaEstornada, estorno]
     expect(filtrarAjustes(todos, 'todos')).toHaveLength(5)
+    expect(filtrarAjustes(todos, 'baixas').map((a) => a.id)).toEqual(['e1', 'a1', 'a2', 'a3'])
     expect(filtrarAjustes(todos, 'exclusoes').map((a) => a.id)).toEqual(['e1'])
     expect(filtrarAjustes(todos, 'ajustes').map((a) => a.id)).toEqual(['a1', 'a2', 'a3'])
     expect(filtrarAjustes(todos, 'estornos').map((a) => a.id)).toEqual(['s1'])

@@ -12,6 +12,7 @@
  * existir, porque a gravação é upsert pela chave composta.
  */
 
+import type { PesoLoteMapa } from '@/dominio/baixasMapa'
 import { supabase } from '@/lib/supabase'
 import { ARMAZENS_GALPAO } from '@/dominio/endereco'
 import type { EnriquecimentoTratado, LoteMapaConvertido } from '@/dominio/importacao/mapa'
@@ -345,8 +346,7 @@ export interface AjusteMapa {
 }
 
 export interface OpcoesAjustes {
-  limite?: number
-  /** Intervalo [de, ate) ISO de `criado_em` — o filtro por dia do histórico. */
+  /** Intervalo [de, ate) ISO de `criado_em` — o filtro de período do histórico. */
   de?: string
   ate?: string
 }
@@ -382,22 +382,60 @@ export async function listarMovimentosTsi(limite = 300): Promise<MovimentoTsi[]>
   return (data ?? []) as unknown as MovimentoTsi[]
 }
 
+/**
+ * Histórico INTEIRO de ajustes/baixas do mapa no período (07/12/2026, pedido
+ * do Arion: "estão mostrando apenas as últimas 50, eu preciso ver todas as
+ * baixas"). Paginado: o PostgREST corta em 1.000 linhas em silêncio (2.304
+ * ajustes de 04/10 a 07/12/2026). Mais recente primeiro, `id` desempata pra
+ * nenhuma linha pular ou repetir entre as páginas.
+ */
 export async function listarAjustesMapa(opcoes: OpcoesAjustes = {}): Promise<AjusteMapa[]> {
-  // com dia escolhido o limite sobe: 537 ajustes num dia só (18/10/2026) —
-  // e o PostgREST corta em 1.000 de qualquer jeito
-  const limite = opcoes.limite ?? (opcoes.de ? 1000 : 50)
-  let q = supabase
-    .from('mapa_ajustes')
-    .select('id, lote, tratamento, delta, motivo, armazem, bloco, quadra, saldo_depois, criado_em, criado_por, estornado_em, estorno_de')
-  if (opcoes.de) q = q.gte('criado_em', opcoes.de)
-  if (opcoes.ate) q = q.lt('criado_em', opcoes.ate)
-  const { data, error } = await q.order('criado_em', { ascending: false }).limit(limite)
-  if (error) {
-    // janela pré-migração: tabela ainda não existe — a tela esconde o cartão
-    if (['42P01', 'PGRST200', 'PGRST205'].includes(error.code ?? '')) return []
-    throw new Error(`listar ajustes de estoque: ${error.message}`)
+  const pagina = (ini: number) => {
+    let q = supabase
+      .from('mapa_ajustes')
+      .select('id, lote, tratamento, delta, motivo, armazem, bloco, quadra, saldo_depois, criado_em, criado_por, estornado_em, estorno_de')
+    if (opcoes.de) q = q.gte('criado_em', opcoes.de)
+    if (opcoes.ate) q = q.lt('criado_em', opcoes.ate)
+    return q.order('criado_em', { ascending: false }).order('id').range(ini, ini + 999)
   }
-  return (data ?? []) as unknown as AjusteMapa[]
+  const linhas: AjusteMapa[] = []
+  for (let ini = 0; ; ini += 1000) {
+    const { data, error } = await pagina(ini)
+    if (error) {
+      // janela pré-migração: tabela ainda não existe — a tela esconde o cartão
+      if (['42P01', 'PGRST200', 'PGRST205'].includes(error.code ?? '')) return []
+      throw new Error(`listar ajustes de estoque: ${error.message}`)
+    }
+    const bloco = (data ?? []) as unknown as AjusteMapa[]
+    linhas.push(...bloco)
+    if (bloco.length < 1000) break
+  }
+  return linhas
+}
+
+/**
+ * Cultivar, embalagem e peso do bag de TODAS as combinações do mapa, inclusive
+ * as zeradas (07/12/2026): o histórico de baixas mostra o peso baixado, e o
+ * lote excluído/carregado fica com bags 0 — o `listarLotesMapa` não o traz.
+ */
+export async function listarPesosMapa(): Promise<PesoLoteMapa[]> {
+  const linhas: PesoLoteMapa[] = []
+  for (let ini = 0; ; ini += 1000) {
+    const { data, error } = await supabase
+      .from('lotes_mapa')
+      .select('lote, tratamento, cultivar, embalagem, peso_bag_kg')
+      .order('lote')
+      .order('tratamento')
+      .range(ini, ini + 999)
+    if (error) {
+      if (['42P01', 'PGRST200', 'PGRST205'].includes(error.code ?? '')) return []
+      throw new Error(`pesos do mapa: ${error.message}`)
+    }
+    const bloco = (data ?? []) as unknown as PesoLoteMapa[]
+    linhas.push(...bloco)
+    if (bloco.length < 1000) break
+  }
+  return linhas
 }
 
 /**

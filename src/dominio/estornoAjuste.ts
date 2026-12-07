@@ -46,7 +46,7 @@ export interface SugestaoEndereco {
   em?: string
 }
 
-export type TipoAjuste = 'todos' | 'exclusoes' | 'ajustes' | 'estornos'
+export type TipoAjuste = 'todos' | 'baixas' | 'exclusoes' | 'ajustes' | 'estornos'
 
 export const MOTIVO_ESTORNO_PADRAO = 'Baixa lançada por engano'
 
@@ -61,6 +61,9 @@ export const podeEstornar = (a: Pick<AjusteEstornavel, 'estornado_em' | 'estorno
 
 export function filtrarAjustes<T extends AjusteEstornavel>(ajustes: T[], tipo: TipoAjuste): T[] {
   switch (tipo) {
+    case 'baixas':
+      // toda saída de saldo (exclusão ou ajuste negativo) — estorno nunca é baixa
+      return ajustes.filter((a) => a.delta < 0 && !ehEstorno(a))
     case 'exclusoes':
       return ajustes.filter((a) => ehExclusao(a) && !ehEstorno(a))
     case 'ajustes':

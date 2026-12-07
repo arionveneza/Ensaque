@@ -2216,6 +2216,27 @@ define quais telas/ações cada perfil acessa. RLS no banco espelhando a matriz.
    Aplicada em 03/11 com autorização explícita do Arion: a CLI do Supabase (3.0) passou a pedir
    `--yes` pra qualquer escrita em produção e o modo automático barra sem a liberação dele. No dia:
    11 lotes com destinação descarte (10 do inventário + 1 "Descarte" do SAP), nenhum marcado à mão.
+   **Histórico INTEIRO de baixas, com peso e total por lote** (07/12/2026, pedido do Arion: "as
+   baixas de estoque, na tela de MAPA, estão mostrando apenas as últimas 50, eu preciso ver todas as
+   baixas" e "nesta lista de baixa, contenha o peso total baixado de cada lote e quantidade de bags,
+   com a data também"). O cartão virou **"Baixas e ajustes de estoque"**: `listarAjustesMapa`
+   paginado (2.304 linhas de 04/10 a 07/12 — o PostgREST corta em 1.000), sem o corte de 50; o
+   filtro de um dia virou **De/Até** (vazio = todo o histórico; trocados valem invertidos; botões
+   Hoje e Todo o histórico), **busca** (lote, cultivar, tratamento ou motivo, sem acento) e chip
+   novo **Baixas** (delta < 0 que não é estorno — `filtrarAjustes`). Cada lançamento ganhou
+   **Cultivar** e **Peso (kg)** = bags × `peso_bag_kg` da combinação no mapa HOJE (o rastro só
+   guarda bags; a linha zerada pela exclusão continua no banco com o peso — `listarPesosMapa` lê
+   TODAS as combinações, inclusive as de bags 0, que o `listarLotesMapa` não traz). Visão **"Total
+   por lote"**: por lote + tratamento, nº de baixas, bags baixados, peso baixado, os dias ("18/10 a
+   25/10 (5 dias)") e a última baixa, mais recente primeiro, com total no rodapé. A linha de resumo
+   e os totais contam só baixa **efetiva** (a estornada sai, e é contada à parte; lote sem peso do
+   bag fica fora do kg e é contado). A tela desenha 300 linhas por vez ("Mostrar mais"/"Mostrar
+   todos" — os totais já contam todas) e **Exportar .xlsx** leva a visão da tela (cada lançamento
+   com Data/Hora/Quem/Peso do bag/Peso, ou o total por lote). O histórico **saiu do recarregar a
+   cada evento do mapa**: tem realtime próprio em `mapa_ajustes` (agrupado em 1,5 s) e as ações da
+   tela recarregam junto (`recarregar(comAjustes = true)`; o realtime do mapa chama
+   `recarregar(false)`). Domínio puro `src/dominio/baixasMapa.ts` (testado). No dia: 2.032 baixas
+   efetivas, 22.043,5 bags, 14.690,6 t em 1.109 combinações; 29 baixas sem peso do bag.
 
 6e. **Pesagem — checklist de carregamento com conferência de peso** (14/09/2026, especificação
    funcional do Arion; substitui a planilha `Checklist_Carregamento_Pesagem.xlsx` com as MESMAS
