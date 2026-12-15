@@ -6,7 +6,7 @@ import type {
   ProdutoCargaLinha,
 } from '@/dados/api-mapa'
 import {
-  converterLotesMapa, DEPOSITO_MAPA, ehRelatorioMapa, loteBase, SEM_TSI,
+  converterLotesMapa, DEPOSITO_MAPA, ehPreLote, ehRelatorioMapa, loteBase, SEM_TSI,
   type ResultadoLotesMapa,
 } from '@/dominio/importacao/mapa'
 import type { Linha } from '@/dominio/importacao/simpleagro'
@@ -63,7 +63,10 @@ import {
  * em cada lugar e o total do armazém dobrava (achado do Arion, 28/08/2026).
  */
 
-const rotuloTratamento = (t: string) => (t === SEM_TSI ? 'SEM TSI (branca)' : t)
+const rotuloTratamento = (t: string) =>
+  t === SEM_TSI ? 'SEM TSI (branca)' : ehPreLote(t) ? 'PRÉ-LOTE (Recebimento)' : t
+/** Cor da etiqueta do tipo: branca neutra, pré-lote do Recebimento roxo, tratado azul. */
+const corTratamento = (t: string) => (t === SEM_TSI ? 'neutro' : ehPreLote(t) ? 'roxo' : 'info')
 const chaveDe = (l: { lote: string; tratamento: string }) => `${l.lote}|${l.tratamento}`
 
 const ehNumero = (q: string) => /^\d+$/.test(q)
@@ -716,6 +719,7 @@ export default function Mapa() {
         r.peneira,
         r.categoria,
         [
+          ehPreLote(r.tratamento) ? 'pré-lote do Recebimento (fora do estoque)' : '',
           r.aguardandoContagem ? 'aguardando contagem (fora da grade)' : '',
           r.estimado ? 'endereço sem contagem (rateado)' : '',
         ].filter(Boolean).join(' · '),
@@ -1543,6 +1547,12 @@ export default function Mapa() {
               {vivo.resumo.aguardandoContagem > 0
                 ? ` · ${inteiro(vivo.resumo.aguardandoContagem)} aguardando contagem`
                 : ''}
+              {vivo.resumo.preLote > 0 && (
+                <span className="text-violet-700 dark:text-violet-400">
+                  {' '}· fora do estoque: pré-lote do Recebimento {n(vivo.resumo.preLote, 0)} bags em{' '}
+                  {inteiro(vivo.resumo.preLoteCombinacoes)} pré-lote(s)
+                </span>
+              )}
               {descarteResumo.lotes > 0 && (
                 <span className="text-red-700 dark:text-red-400">
                   {' '}· descarte {n(descarteResumo.bags, 0)} bags em {inteiro(descarteResumo.lotes)} lote(s)
@@ -1571,7 +1581,11 @@ export default function Mapa() {
                 <td className="px-2 py-1.5 font-medium">{l.lote}</td>
                 <td className="px-2 py-1.5">{l.cultivar}</td>
                 <td className="px-2 py-1.5">
-                  {l.tratamento === SEM_TSI ? <span className="text-stone-400">branca</span> : l.tratamento}
+                  {l.tratamento === SEM_TSI
+                    ? <span className="text-stone-400">branca</span>
+                    : ehPreLote(l.tratamento)
+                      ? <Tag cor="roxo">pré-lote</Tag>
+                      : l.tratamento}
                 </td>
                 <td className="px-2 py-1.5">{l.embalagem}</td>
                 <td className="num-tabular px-2 py-1.5 text-right">
@@ -1818,7 +1832,7 @@ export default function Mapa() {
           <select value={fTratamento} onChange={(e) => setFTratamento(e.target.value)} className={INPUT}>
             <option value="">todos os tratamentos</option>
             <option value={SEM_TSI}>SEM TSI (branca)</option>
-            {tratamentos.map((t) => <option key={t} value={t}>{t}</option>)}
+            {tratamentos.map((t) => <option key={t} value={t}>{rotuloTratamento(t)}</option>)}
           </select>
           <select value={fEmbalagem} onChange={(e) => setFEmbalagem(e.target.value)} className={INPUT}>
             <option value="">todas as embalagens</option>
@@ -2278,6 +2292,8 @@ export default function Mapa() {
             <span className="text-stone-500">
               {resumoAjustes.estornadas > 0 && ` · ${inteiro(resumoAjustes.estornadas)} estornada(s) fora da conta`}
               {resumoAjustes.semPeso > 0 && ` · ${inteiro(resumoAjustes.semPeso)} sem peso do bag no mapa (fora do kg)`}
+              {resumoAjustes.preLoteBaixas > 0 &&
+                ` · ${inteiro(resumoAjustes.preLoteBaixas)} baixa(s) de pré-lote do Recebimento fora da conta (${fmtBags(resumoAjustes.preLoteBags)} bags, ${inteiro(resumoAjustes.preLoteKg)} kg)`}
               {' · peso = bags × peso do bag do lote no mapa'}
             </span>
           </p>
@@ -2540,7 +2556,10 @@ export default function Mapa() {
             const r = await m.esvaziarArmazemMapa(esvaziando.armazem, motivo)
             setEsvaziando(null)
             setMsg(
-              `Armazém ${esvaziando.armazem} esvaziado: ${inteiro(r.combinacoes)} lote(s) saíram dele, ${inteiro(Math.round(r.bags_retirados))} bg retirados do mapa (${inteiro(r.zerados)} lote(s) zerado(s)).`,
+              `Armazém ${esvaziando.armazem} esvaziado: ${inteiro(r.combinacoes)} lote(s) saíram dele, ${inteiro(Math.round(r.bags_retirados))} bg retirados do mapa (${inteiro(r.zerados)} lote(s) zerado(s)).` +
+                (r.pre_lotes_mantidos
+                  ? ` ${inteiro(r.pre_lotes_mantidos)} pré-lote(s) do Recebimento continuam no lugar: eles só saem pela baixa (Excluir).`
+                  : ''),
             )
             await recarregar()
           }}
@@ -3361,7 +3380,7 @@ function ModalAjusteEstoque({
                   >
                     <span className="font-medium">{l.cultivar}</span>
                     <span className="font-mono text-xs">{l.lote}</span>
-                    <Tag cor={l.tratamento === SEM_TSI ? 'neutro' : 'info'}>
+                    <Tag cor={corTratamento(l.tratamento)}>
                       {rotuloTratamento(l.tratamento)}
                     </Tag>
                     <span className="ml-auto text-xs text-stone-500">{inteiro(l.bags)} bg</span>
@@ -3380,7 +3399,7 @@ function ModalAjusteEstoque({
             <div className="mt-4 flex flex-wrap items-center gap-2 rounded-lg border border-stone-200 px-3 py-2 text-sm dark:border-stone-800">
               <span className="font-medium">{sel.cultivar}</span>
               <span className="font-mono text-xs">{sel.lote}</span>
-              <Tag cor={sel.tratamento === SEM_TSI ? 'neutro' : 'info'}>
+              <Tag cor={corTratamento(sel.tratamento)}>
                 {rotuloTratamento(sel.tratamento)}
               </Tag>
               <span className="text-xs text-stone-500">saldo atual {inteiro(sel.bags)} bg</span>
@@ -3696,6 +3715,8 @@ function ModalPosicao({
 
 /** Motivos de um toque para a exclusão — o campo continua editável. */
 const MOTIVOS_EXCLUSAO = ['Carregado — saiu do galpão', 'Enviado para tratamento', 'Lançado por engano']
+/** Pré-lote do Recebimento sai do mapa quando vai para o beneficiamento. */
+const MOTIVOS_EXCLUSAO_PRE_LOTE = ['Enviado para beneficiamento', 'Lançado por engano']
 
 /**
  * Excluir um lote do mapa (04/10/2026, pedido do Arion: "não consigo por
@@ -4086,15 +4107,21 @@ function ModalExcluirLote({
           O saldo vai a zero e o lote sai de todos os endereços. Fica registrado no histórico
           de ajustes (quem, quando e por quê).
         </p>
-        <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
-          Se o lote foi contado errado no inventário, exclua o lançamento lá — ele sai do mapa
-          junto e a contagem fica certa.
-        </p>
+        {ehPreLote(lote.tratamento) ? (
+          <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
+            Pré-lote do Recebimento: a baixa é quando ele vai para o beneficiamento.
+          </p>
+        ) : (
+          <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
+            Se o lote foi contado errado no inventário, exclua o lançamento lá — ele sai do mapa
+            junto e a contagem fica certa.
+          </p>
+        )}
 
         {erro && <div className="mt-3"><Erro>{erro}</Erro></div>}
 
         <div className="mt-4 flex flex-wrap gap-1.5">
-          {MOTIVOS_EXCLUSAO.map((mt) => (
+          {(ehPreLote(lote.tratamento) ? MOTIVOS_EXCLUSAO_PRE_LOTE : MOTIVOS_EXCLUSAO).map((mt) => (
             <button
               key={mt}
               type="button"
@@ -4257,6 +4284,10 @@ function ModalEsvaziarArmazem({
           que estava aqui. Lote que só estava neste armazém fica <b>zerado</b>; o que o mapa sabe
           que está em outro armazém continua lá. Cada lote fica registrado no histórico de
           ajustes (quem, quando e por quê).
+        </p>
+        <p className="mt-2 text-sm text-stone-600 dark:text-stone-300">
+          Pré-lote do Recebimento não sai: ele fica fora do inventário e só sai do mapa pela
+          baixa dele (Excluir).
         </p>
         <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
           O inventário não muda: os lançamentos continuam como registro. Para recontar este
@@ -5231,7 +5262,7 @@ function ProdutoLinha({
         lotes
           .filter((l) => !p.cultivar || l.cultivar === p.cultivar)
           .map((l) => l.tratamento)
-          .filter((t) => t !== SEM_TSI),
+          .filter((t) => t !== SEM_TSI && !ehPreLote(t)),
       )].sort(),
     [lotes, p.cultivar],
   )

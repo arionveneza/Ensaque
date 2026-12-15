@@ -1060,6 +1060,37 @@ Ambiente **B1 sobre HANA**, hospedado pela Agrotis/AutoSky:
 **Regra de trabalho, se um dia voltar:** desenvolver e testar **sempre contra `SBOVENHOM`**.
 `SBOVENPRD` só no job final e **somente leitura** — nenhum POST/PATCH/DELETE em produção.
 
+### Recebimento de sementes — mesmo banco, login único, pré-lote no mapa (15/12/2026)
+
+O sistema de recebimento de sementes (repositório `arionveneza/Recebimento`, JavaScript
+puro, publicado no Worker `recebimento`, endereço `sistemas.veneza.app.br`) mora **neste
+mesmo banco**, nos schemas `recebimento` e `recebimento_app` (script
+`banco/008-recebimento-no-banco-do-tsi.sql` de lá, que não mexeu em nada do `tsi`).
+- **Login único:** o mesmo `auth.users`. O acesso ao TSI continua sendo `tsi.usuarios`; o do
+  Recebimento é `recebimento.usuario`. A página de entrada (`sistemas.veneza.app.br`) mostra
+  um cartão por sistema e abre o TSI já logado, passando uma sessão própria no endereço
+  (`#access_token=…&refresh_token=…`), que o supabase-js daqui lê sozinho
+  (`detectSessionInUrl`). Não mudar esse comportamento do cliente sem combinar com o
+  Recebimento.
+- **Pré-lote no mapa** (`supabase/pre-lote-do-recebimento.sql`, decisões do Arion): quando a
+  ordem de retirada do Recebimento é concluída, o pré-lote (`PL-0003`, nome da Agrotis) entra
+  em `lotes_mapa` com `tratamento = 'PRÉ-LOTE'` (`PRE_LOTE` em
+  `src/dominio/importacao/mapa.ts`), embalagem `BAGPL` (1.000 kg fixo, escondida de
+  `listarEmbalagens`), sem endereço ("Sem localização"). Só o Recebimento cria a linha (gatilho
+  `tg_pre_lote_so_pelo_recebimento` exige `tsi.pre_lote_do_recebimento = '1'`).
+  - Não é branca nem tratada: **fora** do resumo do estoque vivo (total próprio), da montagem de
+    carga (gatilho em `carga_montada_produtos`), do inventário (gatilho em `inventario_itens`;
+    `inserir_mapa_no_inventario`, `substituir_armazem_pelo_inventario` e
+    `esvaziar_armazem_mapa` não o tocam) e dos totais de baixas (total próprio).
+  - A Logística endereça e dá baixa com o Excluir de sempre (motivo "Enviado para
+    beneficiamento"). Etiqueta roxa "pré-lote" no mapa.
+  - **Nunca** guardar pré-lote como `SEM TSI`: o upload do SAP apaga toda branca fora da
+    planilha. E o pré-lote fica fora de toda função que corta `-\d+` do lote (inventário,
+    "Novo lote"), senão `PL-0003` vira `PL`.
+  - Função nova que some estoque do mapa tem de tirar `tratamento = 'PRÉ-LOTE'`.
+- Os perfis do Recebimento leem o mapa (só leitura) por uma função `security definer` do
+  schema `recebimento`, não pelas políticas daqui.
+
 ---
 
 ### 4.1 Segredos — regra dura

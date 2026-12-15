@@ -310,6 +310,8 @@ export interface ResumoEsvaziar {
   combinacoes: number
   zerados: number
   bags_retirados: number
+  /** Pré-lotes do Recebimento endereçados no armazém, que não saem (15/12/2026). */
+  pre_lotes_mantidos?: number
 }
 
 /**

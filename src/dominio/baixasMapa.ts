@@ -1,4 +1,5 @@
 import { intervaloDoDiaLocal, type AjusteEstornavel } from './estornoAjuste'
+import { ehPreLote } from './importacao/mapa'
 
 /**
  * Baixas do mapa — histórico inteiro, com peso (07/12/2026, pedido do Arion:
@@ -10,6 +11,9 @@ import { intervaloDoDiaLocal, type AjusteEstornavel } from './estornoAjuste'
  * da combinação no mapa HOJE (`lotes_mapa.peso_bag_kg` — a linha zerada pela
  * exclusão continua no banco, com o peso). Baixa = delta negativo que não é
  * estorno; a estornada fica fora dos totais (foi desfeita).
+ *
+ * Baixa de pré-lote do Recebimento (15/12/2026) não é baixa de estoque do TSI:
+ * fica fora de baixas/bags/kg e tem total próprio (`preLote*`).
  */
 
 export interface PesoLoteMapa {
@@ -45,6 +49,10 @@ export interface ResumoBaixas {
   semPeso: number
   /** Baixas estornadas no recorte (fora dos totais). */
   estornadas: number
+  /** Baixas de pré-lote do Recebimento (fora dos totais acima). */
+  preLoteBaixas: number
+  preLoteBags: number
+  preLoteKg: number
 }
 
 const r2 = (v: number) => Math.round(v * 100) / 100
@@ -111,11 +119,19 @@ export function casaBusca(
 
 /** Totais das baixas EFETIVAS do recorte — o rodapé e a linha de resumo. */
 export function resumoBaixas(ajustes: AjusteEstornavel[], pesos: Map<string, PesoLoteMapa>): ResumoBaixas {
-  const r: ResumoBaixas = { baixas: 0, bags: 0, kg: 0, semPeso: 0, estornadas: 0 }
+  const r: ResumoBaixas = {
+    baixas: 0, bags: 0, kg: 0, semPeso: 0, estornadas: 0, preLoteBaixas: 0, preLoteBags: 0, preLoteKg: 0,
+  }
   for (const a of ajustes) {
     if (!ehBaixa(a)) continue
     if (a.estornado_em) {
       r.estornadas++
+      continue
+    }
+    if (ehPreLote(a.tratamento)) {
+      r.preLoteBaixas++
+      r.preLoteBags += -a.delta
+      r.preLoteKg += pesoDoAjuste(-a.delta, pesos.get(chaveLoteMapa(a))) ?? 0
       continue
     }
     r.baixas++
@@ -124,7 +140,7 @@ export function resumoBaixas(ajustes: AjusteEstornavel[], pesos: Map<string, Pes
     if (kg == null) r.semPeso++
     else r.kg += kg
   }
-  return { ...r, bags: r2(r.bags), kg: r2(r.kg) }
+  return { ...r, bags: r2(r.bags), kg: r2(r.kg), preLoteBags: r2(r.preLoteBags), preLoteKg: r2(r.preLoteKg) }
 }
 
 /**

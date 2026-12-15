@@ -24,7 +24,7 @@ import * as api from '@/dados/api-inventario'
 import { listarEmbalagens, listarReceitas } from '@/dados/api-gestao'
 import { useRealtime } from '@/dados/useRealtime'
 import {
-  SEM_TSI, converterEstoqueInventario, ehRelatorioMapa,
+  SEM_TSI, converterEstoqueInventario, ehPreLote, ehRelatorioMapa,
   type ResultadoEstoqueInventario,
 } from '@/dominio/importacao/mapa'
 import type { Linha } from '@/dominio/importacao/simpleagro'
@@ -631,7 +631,10 @@ function AplicarMapaCartao({
     let vivo = true
     listarLotesMapa()
       .then((ls) => {
-        if (vivo) setMapa((ls ?? []).map((l) => ({ lote: l.lote, tratamento: l.tratamento })))
+        // pré-lote do Recebimento fica fora do inventário (15/12/2026)
+        if (vivo) {
+          setMapa((ls ?? []).filter((l) => !ehPreLote(l.tratamento)).map((l) => ({ lote: l.lote, tratamento: l.tratamento })))
+        }
       })
       .catch((e) => {
         if (vivo) setErroLocal((e as Error).message)
@@ -749,7 +752,8 @@ function SubstituirArmazemCartao({
         if (!vivo) return
         setNoMapa(
           (ls ?? [])
-            .filter((l) => l.lote_enderecos.some((e) => e.armazem === armazem))
+            // pré-lote do Recebimento não é contado e não sai (15/12/2026)
+            .filter((l) => !ehPreLote(l.tratamento) && l.lote_enderecos.some((e) => e.armazem === armazem))
             .map((l) => ({ lote: l.lote, tratamento: l.tratamento })),
         )
       })

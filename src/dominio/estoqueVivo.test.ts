@@ -90,4 +90,23 @@ describe('estoque vivo do mapa (19/10/2026)', () => {
     expect(linhas[0].aguardandoContagem).toBe(true)
     expect(resumo.aguardandoContagem).toBe(1)
   })
+
+  it('pré-lote do Recebimento sai na lista, mas fora de todos os totais de estoque (15/12/2026)', () => {
+    const branca = lote({ lote: 'SV1', tratamento: 'SEM TSI', bags: 30 })
+    const pl = lote({
+      lote: 'PL-0003', tratamento: 'PRÉ-LOTE', bags: 12, embalagem: 'BAGPL', peso_bag_kg: 1000, pms: null,
+    })
+    const { linhas, resumo } = estoqueVivo([branca, pl], [aloc(branca, 'A', '3', '5', 30), aloc(pl, 'A', '4', '1', 12)])
+    expect(linhas.map((l) => l.lote)).toEqual(['SV1', 'PL-0003'])
+    expect(linhas[1].porArmazem.A).toBe(12)
+    expect(resumo.combinacoes).toBe(1)
+    expect(resumo.bags).toBe(30)
+    expect(resumo.kg).toBe(30 * 855)
+    expect(resumo.branca).toBe(30)
+    expect(resumo.tratada).toBe(0)
+    expect(resumo.porArmazem.A).toBe(30)
+    expect(resumo.preLote).toBe(12)
+    expect(resumo.preLoteKg).toBe(12000)
+    expect(resumo.preLoteCombinacoes).toBe(1)
+  })
 })

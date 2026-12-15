@@ -1,4 +1,5 @@
 import { ARMAZENS_GALPAO, TSI_ENTRADA, TSI_SAIDA, ehArmazemTsi, rotuloEndereco } from './endereco'
+import { ehPreLote } from './importacao/mapa'
 import { emCascata, porNome } from './ordenacao'
 
 /**
@@ -14,6 +15,10 @@ import { emCascata, porNome } from './ordenacao'
  * A repartição por armazém usa as MESMAS alocações da grade (`alocar` do
  * Mapa: contagem explícita vale, o resto rateia entre os endereços sem
  * contagem) — a planilha bate com o que a tela mostra, posição a posição.
+ *
+ * Pré-lote do Recebimento (15/12/2026): sai linha a linha na planilha (é o
+ * mapa como está), mas NÃO entra nos totais do resumo — não é estoque do TSI,
+ * é semente que ainda vai ser beneficiada. Tem total próprio (`preLote`).
  */
 
 export interface EnderecoAlocado {
@@ -90,6 +95,10 @@ export interface ResumoEstoqueVivo {
   branca: number
   tratada: number
   aguardandoContagem: number
+  /** Pré-lote do Recebimento: fora de todos os totais acima. */
+  preLote: number
+  preLoteKg: number
+  preLoteCombinacoes: number
 }
 
 const SEM_TSI = 'SEM TSI'
@@ -175,7 +184,7 @@ export function estoqueVivo(
   linhas.sort(compararLinhas)
 
   const resumo: ResumoEstoqueVivo = {
-    combinacoes: linhas.length,
+    combinacoes: 0,
     bags: 0,
     kg: 0,
     porArmazem: Object.fromEntries(ARMAZENS_GALPAO.map((a) => [a, 0])),
@@ -185,8 +194,18 @@ export function estoqueVivo(
     branca: 0,
     tratada: 0,
     aguardandoContagem: 0,
+    preLote: 0,
+    preLoteKg: 0,
+    preLoteCombinacoes: 0,
   }
   for (const r of linhas) {
+    if (ehPreLote(r.tratamento)) {
+      resumo.preLote += r.saldo
+      resumo.preLoteKg += r.kg
+      resumo.preLoteCombinacoes += 1
+      continue
+    }
+    resumo.combinacoes += 1
     resumo.bags += r.saldo
     resumo.kg += r.kg
     for (const a of ARMAZENS_GALPAO) resumo.porArmazem[a] += r.porArmazem[a] ?? 0
@@ -205,5 +224,7 @@ export function estoqueVivo(
   resumo.semEndereco = arred2(resumo.semEndereco)
   resumo.branca = arred2(resumo.branca)
   resumo.tratada = arred2(resumo.tratada)
+  resumo.preLote = arred2(resumo.preLote)
+  resumo.preLoteKg = arred2(resumo.preLoteKg)
   return { linhas, resumo }
 }

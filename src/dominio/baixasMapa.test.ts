@@ -84,7 +84,29 @@ describe('baixas do mapa — histórico com peso (07/12/2026)', () => {
       ],
       pesos,
     )
-    expect(r).toEqual({ baixas: 2, bags: 8, kg: 4250, semPeso: 1, estornadas: 1 })
+    expect(r).toEqual({
+      baixas: 2, bags: 8, kg: 4250, semPeso: 1, estornadas: 1, preLoteBaixas: 0, preLoteBags: 0, preLoteKg: 0,
+    })
+  })
+
+  it('baixa de pré-lote do Recebimento fica fora dos totais de estoque, com total próprio (15/12/2026)', () => {
+    const pesos = mapa(
+      peso({ lote: 'SV1', tratamento: 'FTZ60' }),
+      peso({ lote: 'PL-0003', tratamento: 'PRÉ-LOTE', embalagem: 'BAGPL', peso_bag_kg: 1000 }),
+    )
+    const r = resumoBaixas(
+      [
+        aj({ id: '1', delta: -5 }),
+        aj({ id: '2', delta: -12, lote: 'PL-0003', tratamento: 'PRÉ-LOTE', motivo: 'Excluído do mapa: Enviado para beneficiamento' }),
+      ],
+      pesos,
+    )
+    expect(r.baixas).toBe(1)
+    expect(r.bags).toBe(5)
+    expect(r.kg).toBe(4250)
+    expect(r.preLoteBaixas).toBe(1)
+    expect(r.preLoteBags).toBe(12)
+    expect(r.preLoteKg).toBe(12000)
   })
 
   it('total por lote: bags, peso, nº de baixas, dias; mais recente primeiro', () => {

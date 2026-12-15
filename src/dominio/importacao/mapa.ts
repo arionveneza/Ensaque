@@ -28,6 +28,16 @@ import { corrigeTratamentoSap, cultivarDaLinhaSap } from './sap'
 export const DEPOSITO_MAPA = 'VEN_GER'
 /** Tratamento da semente branca — mesma convenção de lotes_semente. */
 export const SEM_TSI = 'SEM TSI'
+/**
+ * Pré-lote do Recebimento (15/12/2026): semente que ainda vai ser beneficiada,
+ * posta no mapa pelo Recebimento quando a ordem de retirada é concluída. Não é
+ * branca nem tratada: fica fora do estoque, da carga e do inventário; a
+ * Logística endereça e dá baixa ("Enviado para beneficiamento").
+ */
+export const PRE_LOTE = 'PRÉ-LOTE'
+/** Embalagem do pré-lote (bag de 1.000 kg) — as telas do TSI não a oferecem. */
+export const EMBALAGEM_PRE_LOTE = 'BAGPL'
+export const ehPreLote = (tratamento: string | null | undefined): boolean => tratamento === PRE_LOTE
 
 export interface LoteMapaConvertido {
   lote: string

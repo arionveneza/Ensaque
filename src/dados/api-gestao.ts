@@ -5,6 +5,7 @@ import type {
   PedidoConvertido, PedidoFilial, EstoquePaConvertido, LoteConvertido,
 } from '@/dominio/importacao/simpleagro'
 import { STATUS_APONTADA_APOS_SALDO } from '@/dominio/estoqueFuturo'
+import { EMBALAGEM_PRE_LOTE } from '@/dominio/importacao/mapa'
 
 /** Consultas e comandos das telas de Programação, Lotes, Ordens, Qualidade, Indicadores e Cadastros. */
 
@@ -1892,7 +1893,12 @@ export interface EmbalagemLinha {
 }
 
 export async function listarEmbalagens(): Promise<EmbalagemLinha[]> {
-  const { data, error } = await supabase.from('embalagens').select('*').order('codigo')
+  // BAGPL é só do pré-lote do Recebimento no mapa (15/12/2026): nenhuma tela do TSI a oferece
+  const { data, error } = await supabase
+    .from('embalagens')
+    .select('*')
+    .neq('codigo', EMBALAGEM_PRE_LOTE)
+    .order('codigo')
   erro('embalagens', error)
   return (data ?? []) as EmbalagemLinha[]
 }
